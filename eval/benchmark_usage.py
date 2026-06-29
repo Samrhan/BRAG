@@ -86,6 +86,21 @@ def _split(qa, frac, mode):
     return _split_shared(qa) if mode == "shared" else _split_random(qa, frac)
 
 
+def _pressure_stats(bio, now, cfg):
+    """Manipulation check B2 : sous pression d'oubli, combien d'épisodes sont
+    réellement ÉLIGIBLES à l'oubli (faibles ET couverts par un gist) ? Si ~0, le
+    test est VOID/sous-puissant (la consolidation n'a rien à protéger), pas négatif."""
+    from brainmem.plasticity import decay
+    active = bio.episodic.active()
+    weak = eligible = 0
+    for ep in active:
+        if decay.effective(ep, now, cfg.decay_lambda) < cfg.forget_strength_threshold:
+            weak += 1
+            if ep.consolidated and ep.gist_refs:
+                eligible += 1
+    return len(active), weak, eligible
+
+
 def run(conv, config, embedder, reps=3, frac=0.5, split_mode="random", top_k=K, verbose=True):
     B._GIST_CREDIT = "best"
     sessions = conv["sessions"]
@@ -105,6 +120,7 @@ def run(conv, config, embedder, reps=3, frac=0.5, split_mode="random", top_k=K, 
     usage_qa, hold_qa = _split(conv["qa"], frac, split_mode)
     prev = sessions[0]["epoch"]
     hist: list = []
+    arch_u = arch_c = 0                               # oubli effectif par bras (B2)
 
     for s in sessions:
         clock.advance(max(0.0, s["epoch"] - prev)); prev = s["epoch"]
@@ -119,7 +135,8 @@ def run(conv, config, embedder, reps=3, frac=0.5, split_mode="random", top_k=K, 
                 if tgt:
                     ep.setdefault(tgt, set()).add(t["dia_id"])
             clock.advance(5)
-        bio_u.consolidate(); bio_c.consolidate()           # consolidation identique
+        ru_rep = bio_u.consolidate(); rc_rep = bio_c.consolidate()  # consolidation identique
+        arch_u += ru_rep.episodes_archived; arch_c += rc_rep.episodes_archived
 
         seen = s["session"]
         # USAGE : exercer bio_u (renforce). bio_c ne reçoit RIEN.
@@ -139,7 +156,11 @@ def run(conv, config, embedder, reps=3, frac=0.5, split_mode="random", top_k=K, 
             print(f"  ..session {seen:2d} | use={len(u_now):3d} hold={len(h_now):3d} | "
                   f"bio_usage={ru:.3f} bio_control={rc:.3f} (Δ={ru - rc:+.3f}) "
                   f"tem={rt:.3f}", flush=True)
-    return hist, len(usage_qa), len(hold_qa)
+    now = clock()
+    nc, wc, ec = _pressure_stats(bio_c, now, config)
+    meta = {"arch_u": arch_u, "arch_c": arch_c,
+            "active_c": nc, "weak_c": wc, "eligible_c": ec}
+    return hist, len(usage_qa), len(hold_qa), meta
 
 
 def main() -> None:
@@ -152,18 +173,29 @@ def main() -> None:
     conv_ids = os.environ.get("BRAINMEM_LOCOMO_CONV_IDS")
     conv_ids = [int(x) for x in conv_ids.split(",")] if conv_ids else None
     ms = os.environ.get("BRAINMEM_LOCOMO_SESSIONS")
+    # B2 : pression d'oubli — surcharge la demi-vie pour que l'oubli FIRE (sinon, à
+    # demi-vie 80j sur conv de quelques semaines, la consolidation n'a rien à protéger
+    # et l'usage ne peut que nuire). Manipulation check imprimé plus bas.
+    _dl = os.environ.get("BRAINMEM_USAGE_DECAY_LAMBDA")
+    if _dl is not None:
+        cfg.decay_lambda = float(_dl)
     convs = locomo.load_conversations(conv_ids=conv_ids, n=n,
                                       max_sessions=int(ms) if ms else None)
     print(f"Protocole d'USAGE | barème=best | gist=1,ppr=0.25 | gate={cfg.ppr_coretrieval_gate} "
           f"drop_strength={cfg.drop_strength_source} | "
           f"coscale={cfg.ppr_coretrieval_scale}(budget={cfg.coret_budget}) | "
+          f"usage_ranker={cfg.usage_drives_ranker} refresh_hops={cfg.refresh_propagate_hops}"
+          f"(prop={cfg.refresh_propagate}) decay_λ={cfg.decay_lambda:.1e} | "
           f"reps={reps} split={split_mode} | "
           f"convs={len(convs)} | embedder={cfg.embedder} llm={cfg.llm}")
 
     pooled, conv_dir = [], []          # Δ(usage-control) par question (état final), bootstrap
+    tot_arch_u = tot_arch_c = tot_elig = tot_active = 0
     for conv in convs:
-        hist, n_use, n_hold = run(conv, cfg, emb, reps, frac, split_mode,
+        hist, n_use, n_hold, meta = run(conv, cfg, emb, reps, frac, split_mode,
                                   verbose=os.environ.get("BRAINMEM_LOCOMO_VERBOSE", "1") != "0")
+        tot_arch_u += meta["arch_u"]; tot_arch_c += meta["arch_c"]
+        tot_elig += meta["eligible_c"]; tot_active += meta["active_c"]
         su = _slope([h["usage"] for h in hist])
         sc = _slope([h["control"] for h in hist])
         f, l = hist[0], hist[-1]
@@ -186,7 +218,21 @@ def main() -> None:
           f"{len(convs)} conv) ===")
     print(f"  Δ(usage-control) = {pt:+.3f}  IC95=[{lo:+.3f}, {hi:+.3f}]  -> {sig}")
     print(f"  usage>control dans {sum(conv_dir)}/{len(conv_dir)} conversation(s)")
-    print(f"  VERDICT : {'USAGE AIDE (IC95 > 0)' if lo > 0 else 'usage non prouvé > control à ce n'}")
+    # Manipulation check B2 : la pression d'oubli est-elle EFFECTIVE ? Si ~0 épisode
+    # éligible et ~0 archivé, le test est VOID/sous-puissant (consolidation sans rôle),
+    # PAS une réfutation — il faut alors durcir BRAINMEM_USAGE_DECAY_LAMBDA.
+    elig_frac = (tot_elig / tot_active) if tot_active else 0.0
+    pressure = ("EFFECTIVE" if (tot_arch_c + tot_arch_u) > 0 or elig_frac > 0.02
+                else "VOID/sous-puissant -> durcir BRAINMEM_USAGE_DECAY_LAMBDA")
+    print(f"  [manip check] pression d'oubli : archivés usage={tot_arch_u} control={tot_arch_c} | "
+          f"éligibles control={tot_elig}/{tot_active} ({elig_frac:.1%}) -> {pressure}")
+    if lo > 0:
+        verdict = "USAGE AIDE (IC95 > 0)"
+    elif "VOID" in pressure:
+        verdict = "INCONCLUANT (pression d'oubli nulle -> test sous-puissant, pas de réfutation)"
+    else:
+        verdict = "usage non prouvé > control à ce n"
+    print(f"  VERDICT : {verdict}")
 
 
 if __name__ == "__main__":

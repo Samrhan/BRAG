@@ -20,6 +20,7 @@ import threading
 from dataclasses import dataclass
 
 from ..clock import Clock, system_clock
+from ..models import EdgeType
 from ..plasticity import decay
 from . import abstract, forget, prioritize
 
@@ -98,6 +99,8 @@ class ConsolidationWorker:
 
     def _refresh(self, now: float) -> int:
         n = 0
+        exercised: list = []                      # graines de propagation (B2)
+        access_min = getattr(self.config, "refresh_access_min", 3)
         for ep in self.episodic.active():
             eff = decay.effective(ep, now, self.config.decay_lambda)
             high_value = (
@@ -110,4 +113,47 @@ class ConsolidationWorker:
                 )
                 ep.last_access = now
                 n += 1
+            if ep.access_count >= access_min:     # exercé -> graine, même si déjà fort
+                exercised.append(ep)
+
+        # B2 : propagation graph-locale du refresh depuis les épisodes exercés vers
+        # leurs voisins par la preuve partagée (write-time CONTAINS uniquement).
+        if getattr(self.config, "refresh_propagate_hops", 0) >= 1 and exercised:
+            n += self._propagate_refresh(exercised, now)
+        return n
+
+    def _propagate_refresh(self, seeds: list, now: float) -> int:
+        """Refresh graph-local : depuis chaque épisode-graine, atteindre les épisodes
+        VOISINS partageant une phrase de preuve (passage -> phrase CONTAINS -> passage),
+        et élever leur survie d'un refresh ATTÉNUÉ. Ne touche QUE Episode.strength/
+        last_access — aucune arête créée/retirée -> topologie PPR inchangée (le +0.047
+        est préservé). Un seul saut ; les graines elles-mêmes sont exclues (déjà
+        rafraîchies)."""
+        g = self.semantic.graph
+        amount = self.config.refresh_amount * getattr(self.config, "refresh_propagate", 0.5)
+        seed_ids = {ep.id for ep in seeds}
+        neighbours: set = set()
+        for ep in seeds:
+            pid = "ps:" + ep.id
+            if pid not in g:
+                continue
+            for ph in g.successors(pid):          # passage -> phrases qu'il contient
+                if g.edges[pid, ph].get("type") != EdgeType.CONTAINS:
+                    continue
+                for ps in g.predecessors(ph):     # autres passages contenant la phrase
+                    if ps == pid or g.edges[ps, ph].get("type") != EdgeType.CONTAINS:
+                        continue
+                    eid = g.nodes[ps].get("episode_id")
+                    if eid and eid not in seed_ids:
+                        neighbours.add(eid)
+
+        n = 0
+        for eid in neighbours:
+            nep = self.episodic.get(eid)
+            if nep is None or nep.archived:
+                continue
+            eff = decay.effective(nep, now, self.config.decay_lambda)
+            nep.strength = min(self.config.strength_max, eff + amount)
+            nep.last_access = now
+            n += 1
         return n

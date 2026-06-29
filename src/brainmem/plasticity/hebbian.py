@@ -18,6 +18,10 @@ from . import decay
 
 
 def on_retrieval(retrieved, semantic_store, config, now: float) -> None:
+    # Comptabilité par trace : force + access_count + last_access. TOUJOURS appliquée
+    # (la consolidation — prioritize/refresh/forget — la consomme), même quand l'usage
+    # ne pilote PAS le rang (B2). Sous B2 + drop_strength_source, cette force ne touche
+    # pas la fusion -> usage rank-inert, seul l'effet de consolidation subsiste.
     for ep in retrieved:
         decayed = decay.effective_strength(
             ep.strength, ep.last_access, now, config.decay_lambda
@@ -26,6 +30,11 @@ def on_retrieval(retrieved, semantic_store, config, now: float) -> None:
         ep.access_count += 1
         ep.last_access = now
 
+    # Tissage des arêtes co_retrieval (cliques) -> canal DOMINANT du biais de
+    # popularité (clique exercée draine la masse PPR). Conditionné à `usage_drives_ranker`
+    # (B2 : OFF -> le PPR ne voit que le graphe write-time, pas de clique d'usage).
+    if not getattr(config, "usage_drives_ranker", True):
+        return
     for a, b in combinations(retrieved, 2):
         # ordre canonique -> une seule arête co_retrieval par paire
         x, y = sorted((a.id, b.id))

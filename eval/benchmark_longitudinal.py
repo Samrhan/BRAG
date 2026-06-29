@@ -64,6 +64,15 @@ def config_from_env() -> Config:
     _cb = os.environ.get("BRAINMEM_CORET_BUDGET")
     if _cb is not None:
         cfg.coret_budget = float(_cb)
+    _udr = os.environ.get("BRAINMEM_USAGE_DRIVES_RANKER")  # B2 : découplage du ranker
+    if _udr is not None:
+        cfg.usage_drives_ranker = _udr == "1"
+    _rh = os.environ.get("BRAINMEM_REFRESH_HOPS")        # B2 : propagation graph-locale
+    if _rh is not None:
+        cfg.refresh_propagate_hops = int(_rh)
+    _rp = os.environ.get("BRAINMEM_REFRESH_PROPAGATE")
+    if _rp is not None:
+        cfg.refresh_propagate = float(_rp)
     route = os.environ.get("BRAINMEM_ROUTE_HEURISTIC")
     if route is not None:
         cfg.route_to_heuristic = tuple(t for t in route.split(",") if t)

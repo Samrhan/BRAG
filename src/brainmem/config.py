@@ -149,6 +149,29 @@ class Config:
                                            # perte d'info unique (réversibilité)
     refresh_value_threshold: float = 0.7   # au-dessus -> mémoire « à forte valeur »
     refresh_amount: float = 0.1            # re-renforcement des mémoires durables
+    # --- B2 : usage-comme-signal-de-consolidation (pas de rang) --------------
+    # Le critère central « s'améliore avec l'usage » a été réfuté à n=10 parce que
+    # l'usage alimentait le RANG en direct (clique co_retrieval->PPR + force->fusion)
+    # sans homéostasie -> biais de popularité. B2 retire l'usage du ranker et lui
+    # donne son SEUL effet via le worker offline (survie/refresh), mesuré SOUS
+    # pression d'oubli (là où la consolidation a un rôle à jouer).
+    #
+    # (1) Découplage du ranker (prérequis B1) : si False, `hebbian.on_retrieval` ne
+    # tisse PLUS d'arête co_retrieval -> le PPR ne voit que le graphe write-time
+    # (RELATION/CONTAINS), identique à un store jamais exercé. La force/access_count
+    # continue d'être mise à jour (la consolidation en a besoin), mais ne touche pas
+    # le rang (cumuler avec drop_strength_source=True). DÉFAUT True = comportement
+    # actuel inchangé. B2 le met à False via BRAINMEM_USAGE_DRIVES_RANKER=0.
+    usage_drives_ranker: bool = True
+    # (2) Propagation graph-locale du refresh : depuis chaque épisode EXERCÉ, le
+    # worker rafraîchit aussi (à `refresh_amount * refresh_propagate`) les épisodes
+    # VOISINS par la preuve partagée (passage -> phrase CONTAINS -> passage), le long
+    # des arêtes write-time UNIQUEMENT (n'ajoute/retire aucune arête -> topologie PPR
+    # intacte). C'est l'analogue homéostatique du biais de popularité : exercer une
+    # preuve élève la SURVIE de ses voisins de graphe, pas leur rang. 0 = off (défaut).
+    refresh_propagate_hops: int = 0
+    refresh_propagate: float = 0.5         # fraction de refresh_amount pour les voisins
+    refresh_access_min: int = 3            # access_count mini pour être graine de propagation
 
     def validate(self) -> "Config":
         if self.sparse_active > self.sparse_dim:
