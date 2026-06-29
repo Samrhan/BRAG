@@ -94,15 +94,67 @@ def _undirected_query_gated(graph: nx.DiGraph, seeds: dict[str, float]) -> nx.Gr
     return u_graph
 
 
+def _undirected_scaled(graph: nx.DiGraph, budget: float = 1.0) -> nx.Graph:
+    """Projection non-orientée avec SYNAPTIC SCALING (homéostasie) sur les arêtes
+    CO_RETRIEVAL.
+
+    Cause racine du biais de popularité (analyse n=10) : la plasticité co_retrieval
+    est ADDITIVE et ABSOLUE, sans homéostasie — la seule saturation est LOCALE (par
+    arête, `semantic.reinforce_edge`). Une clique exercée accumule donc une masse
+    d'arêtes co_retrieval non bornée et draine le random-walk PPR hors de la preuve
+    non exercée (drain symétrique, mesuré : même la preuve gold de la requête
+    exercée est drainée). Remède bio-inspiré — synaptic scaling : borner la masse
+    co_retrieval TOTALE incidente à chaque noeud à un budget fixe. Chaque arête
+    co_retrieval ``(a, b, w)`` entre dans la projection à ``w_eff = budget * w /
+    max(S(a), S(b))``, où ``S(n)`` est la somme des poids co_retrieval incidents à
+    ``n`` (les deux sens du DiGraph). Quel que soit le nombre de cliques où un noeud
+    entre, sa masse co_retrieval projetée reste ≈ budget : reinforcer une trace ne
+    peut plus draîner sans borne.
+
+    Les arêtes RELATION/CONTAINS/DERIVED — la vraie source du gain (+0.047) — sont
+    INCHANGÉES. Sans arête co_retrieval, la projection est donc bit-à-bit identique
+    à ``_undirected_weighted`` (-> inerte sans usage, ne touche pas le +0.047).
+    """
+    coret_mass: dict[str, float] = {}            # S(n) = masse co_retrieval incidente
+    for a, b, d in graph.edges(data=True):
+        if d.get("type") == EdgeType.CO_RETRIEVAL:
+            w = d.get("weight", 1.0)
+            coret_mass[a] = coret_mass.get(a, 0.0) + w
+            coret_mass[b] = coret_mass.get(b, 0.0) + w
+    u_graph = nx.Graph()
+    u_graph.add_nodes_from(graph.nodes())
+    for a, b, d in graph.edges(data=True):
+        w = d.get("weight", 1.0)
+        if d.get("type") == EdgeType.CO_RETRIEVAL:   # scaling homéostatique
+            denom = max(coret_mass.get(a, 0.0), coret_mass.get(b, 0.0))
+            if denom <= 0:
+                continue
+            w = budget * w / denom
+        if u_graph.has_edge(a, b):
+            u_graph.edges[a, b]["weight"] += w
+        else:
+            u_graph.add_edge(a, b, weight=w)
+    return u_graph
+
+
 def personalized_pagerank(
-    graph: nx.DiGraph, seeds: dict[str, float], alpha: float = 0.85, gate: bool = False
+    graph: nx.DiGraph, seeds: dict[str, float], alpha: float = 0.85,
+    gate: bool = False, scale: bool = False, coret_budget: float = 1.0,
 ) -> dict[str, float]:
     if graph.number_of_nodes() == 0:
         return {}
     seeds = {n: w for n, w in seeds.items() if n in graph}
     if not seeds:
         return {}
-    undirected = _undirected_query_gated(graph, seeds) if gate else _undirected_weighted(graph)
+    # `scale` (synaptic scaling, A1) prime sur `gate` : il borne la masse co_retrieval
+    # à la source plutôt que de la conditionner à la requête. Les deux ciblent le même
+    # canal ; on n'en applique qu'un pour garder la mesure interprétable.
+    if scale:
+        undirected = _undirected_scaled(graph, coret_budget)
+    elif gate:
+        undirected = _undirected_query_gated(graph, seeds)
+    else:
+        undirected = _undirected_weighted(graph)
     try:
         return nx.pagerank(
             undirected, alpha=alpha, personalization=seeds, weight="weight"

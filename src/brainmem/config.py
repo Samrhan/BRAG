@@ -92,6 +92,16 @@ class Config:
     # verrouillé bit-à-bit -> ne touche pas le +0.08), corrige un défaut réel sous usage
     # (B' : usage passe de nuisible à AIDANT). Surcouchable via BRAINMEM_PPR_COGATE.
     ppr_coretrieval_gate: bool = True
+    # SYNAPTIC SCALING (A1) sur le canal co_retrieval->PPR — installe l'homéostasie
+    # MANQUANTE qui est la cause racine du critère central réfuté à n=10 (l'usage
+    # NUISAIT car la plasticité co_retrieval est additive/absolue, sans normalisation).
+    # `_undirected_scaled` borne la masse co_retrieval totale incidente à chaque noeud
+    # à `coret_budget`. PRIME sur le gate (même canal, un seul appliqué à la fois).
+    # DÉTERMINISTIQUEMENT INERTE sans usage (aucune arête co_retrieval -> projection
+    # bit-à-bit identique à `_undirected_weighted` -> ne touche pas le +0.047 confirmé ;
+    # test verrouillé). Off par défaut -> falsification A/B via BRAINMEM_PPR_COSCALE.
+    ppr_coretrieval_scale: bool = False
+    coret_budget: float = 1.0              # budget de masse co_retrieval par noeud
     # Retirer la source "strength" de la fusion. 2e canal (marginal) du biais de
     # popularité : la force globale entre dans la fusion (poids 0.2) ; RRF la réduit à
     # un tie-break d'un cran, mais sur LoCoMo (75% gold singleton, marges nulles) ça

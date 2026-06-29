@@ -246,6 +246,8 @@ class Orchestrator:
         node_scores = personalized_pagerank(
             self.semantic.graph, seeds, self.config.ppr_alpha,
             gate=self.config.ppr_coretrieval_gate,
+            scale=self.config.ppr_coretrieval_scale,
+            coret_budget=self.config.coret_budget,
         )
         ppr_hits = [("episode:" + ep_id, s)
                     for ep_id, s in passage_scores(self.semantic.graph, node_scores)[:pool]]

@@ -58,6 +58,12 @@ def config_from_env() -> Config:
     _ds = os.environ.get("BRAINMEM_DROP_STRENGTH")
     if _ds is not None:
         cfg.drop_strength_source = _ds == "1"
+    _cs = os.environ.get("BRAINMEM_PPR_COSCALE")         # A1 synaptic scaling
+    if _cs is not None:
+        cfg.ppr_coretrieval_scale = _cs == "1"
+    _cb = os.environ.get("BRAINMEM_CORET_BUDGET")
+    if _cb is not None:
+        cfg.coret_budget = float(_cb)
     route = os.environ.get("BRAINMEM_ROUTE_HEURISTIC")
     if route is not None:
         cfg.route_to_heuristic = tuple(t for t in route.split(",") if t)

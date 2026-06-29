@@ -155,7 +155,9 @@ def main() -> None:
     convs = locomo.load_conversations(conv_ids=conv_ids, n=n,
                                       max_sessions=int(ms) if ms else None)
     print(f"Protocole d'USAGE | barème=best | gist=1,ppr=0.25 | gate={cfg.ppr_coretrieval_gate} "
-          f"drop_strength={cfg.drop_strength_source} | reps={reps} split={split_mode} | "
+          f"drop_strength={cfg.drop_strength_source} | "
+          f"coscale={cfg.ppr_coretrieval_scale}(budget={cfg.coret_budget}) | "
+          f"reps={reps} split={split_mode} | "
           f"convs={len(convs)} | embedder={cfg.embedder} llm={cfg.llm}")
 
     pooled, conv_dir = [], []          # Δ(usage-control) par question (état final), bootstrap
