@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.sqlite
+*.db
+.DS_Store
+brainmem.egg-info/
+*.egg-info/
+.brainmem_data/
+eval/datasets/.cache/

@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "brain-memory"
+version = "0.2.0"
+description = "Couche mémoire bio-inspirée pour RAG (hippocampe/néocortex, consolidation, reconsolidation, oubli adaptatif)"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "networkx>=3.2",
+]
+
+[project.optional-dependencies]
+# Fournisseurs « lourds » : optionnels. Le cœur tourne hors-ligne avec les fakes déterministes.
+embeddings = ["sentence-transformers>=2.6"]
+anthropic = ["anthropic>=0.39"]
+faiss = ["faiss-cpu>=1.8"]
+cluster = ["scikit-learn>=1.4"]
+dev = ["pytest>=8", "scikit-learn>=1.4"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
